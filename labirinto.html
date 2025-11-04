@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Caçador de Cubos Cósmicos (Final)</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: Arial, sans-serif;
+            color: white;
+            text-align: center;
+        }
+        #info {
+            position: absolute;
+            top: 10px;
+            width: 100%;
+            z-index: 100;
+            text-shadow: 2px 2px 4px #000000;
+        }
+        #victory-message {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0, 0, 0, 0.7);
+            padding: 20px;
+            border-radius: 10px;
+            display: none;
+        }
+        #crosshair {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 8px;
+            height: 8px;
+            background-color: white;
+            border-radius: 50%;
+            z-index: 999;
+        }
+    </style>
+</head>
+<body>
+    <div id="info">
+        <p>Use as setas ↑ ↓ ← → ou W A S D para se mover. Mova o mouse para mirar e clique para coletar. Use SHIFT para ativar o Raio-X. Artefatos: <span id="pontos">0</span> / 5</p>
+    </div>
+    <div id="victory-message">
+        <h1>Parabéns, Arqueólogo!</h1>
+        <p>Você coletou todos os artefatos cósmicos.</p>
+        <button onclick="window.location.reload()">Jogar Novamente</button>
+    </div>
+    <div id="crosshair"></div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+        let scene, camera, renderer;
+        let player, playerVelocity = new THREE.Vector3();
+        let collectibles = [];
+        let walls = [];
+        let score = 0;
+        let raycaster, mouse;
+        let isLocked = false;
+        let pitchObject;
+        let canUseXray = true;
+
+        const wallMaterial = new THREE.MeshPhongMaterial({ color: 0x333333 });
+        const wallXrayMaterial = new THREE.MeshLambertMaterial({ color: 0x333333, transparent: true, opacity: 0.2 });
+        const collectibleMaterial = new THREE.MeshPhongMaterial({ color: 0x00ffff });
+        const collectibleXrayMaterial = new THREE.MeshBasicMaterial({ color: 0xffa500, transparent: true, opacity: 0.8 });
+        
+        const maze = [
+            [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+            [1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+            [1, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 0, 1],
+            [1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1],
+            [1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1],
+            [1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 1],
+            [1, 0, 1, 1, 1, 0, 1, 0, 1, 1, 1, 0, 1, 1, 0, 1],
+            [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1],
+            [1, 1, 1, 0, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1],
+            [1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+            [1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 0, 1, 1, 0, 1],
+            [1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1],
+            [1, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 0, 1],
+            [1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+            [1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 1],
+            [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+        ];
+        const tileSize = 2;
+
+        function init() {
+            scene = new THREE.Scene();
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            
+            pitchObject = new THREE.Object3D();
+            pitchObject.add(camera);
+
+            player = new THREE.Object3D();
+            player.add(pitchObject);
+            scene.add(player);
+            
+            renderer = new THREE.WebGLRenderer();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            document.body.appendChild(renderer.domElement);
+            
+            raycaster = new THREE.Raycaster();
+            mouse = new THREE.Vector2();
+
+            const light = new THREE.DirectionalLight(0xffffff, 1);
+            light.position.set(5, 5, 5).normalize();
+            scene.add(light);
+            scene.add(new THREE.AmbientLight(0x404040));
+
+            const planeGeometry = new THREE.PlaneGeometry(maze[0].length * tileSize, maze.length * tileSize, 1, 1);
+            const planeMaterial = new THREE.MeshPhongMaterial({ color: 0x888888 });
+            const plane = new THREE.Mesh(planeGeometry, planeMaterial);
+            plane.rotation.x = -Math.PI / 2;
+            plane.position.x = (maze[0].length * tileSize) / 2 - tileSize / 2;
+            plane.position.z = (maze.length * tileSize) / 2 - tileSize / 2;
+            scene.add(plane);
+
+            camera.position.set(0, 1.6, 0);
+
+            createLevel();
+
+            document.addEventListener('keydown', onKeyDown);
+            document.addEventListener('keyup', onKeyUp);
+            document.body.addEventListener('click', onDocumentMouseDown);
+            document.addEventListener('pointerlockchange', onPointerLockChange);
+            document.addEventListener('mousemove', onMouseMove);
+            window.addEventListener('resize', onWindowResize, false);
+        }
+
+        function activateXray() {
+            if (!canUseXray) return;
+            
+            canUseXray = false;
+            
+            // Ativa o efeito de Raio-X
+            walls.forEach(wall => {
+                wall.material = wallXrayMaterial;
+                wall.material.needsUpdate = true;
+            });
+            collectibles.forEach(collectible => {
+                collectible.material = collectibleXrayMaterial;
+                collectible.material.needsUpdate = true;
+            });
+
+            // Desativa o efeito depois de 2 segundos
+            setTimeout(() => {
+                walls.forEach(wall => {
+                    wall.material = wallMaterial;
+                    wall.material.needsUpdate = true;
+                });
+                collectibles.forEach(collectible => {
+                    collectible.material = collectibleMaterial;
+                    collectible.material.needsUpdate = true;
+                });
+            }, 2000);
+
+            // Reseta a habilidade depois de 10 segundos
+            setTimeout(() => {
+                canUseXray = true;
+            }, 10000);
+        }
+
+        function createLevel() {
+            const wallGeometry = new THREE.BoxGeometry(tileSize, tileSize * 2, tileSize);
+            const collectibleGeometry = new THREE.BoxGeometry(1, 1, 1);
+            
+            for (let z = 0; z < maze.length; z++) {
+                for (let x = 0; x < maze[z].length; x++) {
+                    if (maze[z][x] === 1) {
+                        const wall = new THREE.Mesh(wallGeometry, wallMaterial);
+                        wall.position.x = x * tileSize;
+                        wall.position.y = tileSize;
+                        wall.position.z = z * tileSize;
+                        scene.add(wall);
+                        walls.push(wall);
+                    }
+                }
+            }
+
+            player.position.set(1 * tileSize, 0, 1 * tileSize);
+            
+            const collectiblePositions = [
+                {x: 1, z: 13}, {x: 8, z: 5}, {x: 10, z: 9}, {x: 3, z: 8}, {x: 14, z: 1}
+            ];
+            
+            collectiblePositions.forEach(pos => {
+                const collectible = new THREE.Mesh(collectibleGeometry, collectibleMaterial);
+                collectible.position.x = pos.x * tileSize;
+                collectible.position.z = pos.z * tileSize;
+                collectible.position.y = 0.5;
+                scene.add(collectible);
+                collectibles.push(collectible);
+            });
+        }
+
+        function onDocumentMouseDown(event) {
+            if (!isLocked) {
+                renderer.domElement.requestPointerLock();
+            } else {
+                mouse.x = 0;
+                mouse.y = 0;
+                raycaster.setFromCamera(mouse, camera);
+
+                // Primeiramente, verificamos se há algum objeto que bloqueia a visão
+                const objectsToIntersect = [...collectibles, ...walls];
+                const intersects = raycaster.intersectObjects(objectsToIntersect);
+
+                if (intersects.length > 0) {
+                    const intersectedObject = intersects[0].object;
+
+                    // Se o primeiro objeto na linha de visão for um artefato
+                    const index = collectibles.indexOf(intersectedObject);
+                    if (index !== -1) {
+                        score++;
+                        document.getElementById('pontos').innerText = score;
+                        scene.remove(intersectedObject);
+                        collectibles.splice(index, 1);
+                        if (score === 5) {
+                            document.getElementById('victory-message').style.display = 'block';
+                        }
+                    }
+                }
+            }
+        }
+
+        function onPointerLockChange() {
+            isLocked = (document.pointerLockElement === renderer.domElement);
+        }
+
+        function onMouseMove(event) {
+            if (!isLocked) return;
+            const movementX = event.movementX || 0;
+            const movementY = event.movementY || 0;
+            player.rotation.y -= movementX * 0.002;
+            pitchObject.rotation.x -= movementY * 0.002;
+            pitchObject.rotation.x = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, pitchObject.rotation.x));
+        }
+
+        const keyboardState = {};
+        function onKeyDown(event) {
+            keyboardState[event.key.toLowerCase()] = true;
+            if (event.key.toLowerCase() === 'shift') {
+                activateXray();
+            }
+        }
+        
+        function onKeyUp(event) {
+            keyboardState[event.key.toLowerCase()] = false;
+        }
+
+        function gameLoop() {
+            requestAnimationFrame(gameLoop);
+            const moveSpeed = 0.1;
+            const direction = new THREE.Vector3();
+
+            if (keyboardState['arrowup'] || keyboardState['w']) {
+                direction.z -= 1;
+            }
+            if (keyboardState['arrowdown'] || keyboardState['s']) {
+                direction.z += 1;
+            }
+            if (keyboardState['arrowleft'] || keyboardState['a']) {
+                direction.x += 1;
+            }
+            if (keyboardState['arrowright'] || keyboardState['d']) {
+                direction.x -= 1;
+            }
+
+            if (direction.length() > 0) {
+                direction.normalize();
+                
+                const moveVector = new THREE.Vector3();
+                moveVector.copy(player.getWorldDirection(new THREE.Vector3()));
+                moveVector.y = 0;
+                moveVector.normalize();
+                moveVector.multiplyScalar(direction.z * moveSpeed);
+                
+                const sideVector = new THREE.Vector3();
+                sideVector.copy(player.getWorldDirection(new THREE.Vector3()));
+                sideVector.cross(new THREE.Vector3(0, 1, 0));
+                sideVector.multiplyScalar(direction.x * moveSpeed);
+
+                const newPosition = player.position.clone().add(moveVector).add(sideVector);
+                const playerBox = new THREE.Box3(new THREE.Vector3(), new THREE.Vector3());
+                playerBox.setFromCenterAndSize(newPosition, new THREE.Vector3(1, 1, 1));
+
+                let collision = false;
+                for (let i = 0; i < walls.length; i++) {
+                    const wallBox = new THREE.Box3().setFromObject(walls[i]);
+                    if (playerBox.intersectsBox(wallBox)) {
+                        collision = true;
+                        break;
+                    }
+                }
+
+                if (!collision) {
+                    player.position.copy(newPosition);
+                }
+            }
+            
+            collectibles.forEach(c => {
+                c.rotation.y += 0.02;
+            });
+
+            renderer.render(scene, camera);
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        init();
+        gameLoop();
+    </script>
+</body>
+</html>
